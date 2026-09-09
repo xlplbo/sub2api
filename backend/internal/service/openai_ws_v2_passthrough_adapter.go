@@ -919,6 +919,13 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			statusCode,
 			truncateOpenAIWSLogValue(err.Error(), openAIWSLogValueMaxLen),
 		)
+		if openAIWSHandshakeHTTPPolicyApplies(account, 1, requestPreviousResponseID, dialErr) {
+			handshakeErr := s.handleOpenAIWSHandshakeFailure(ctx, c, account, capturedSessionModel, dialErr, true)
+			if IsOpenAIWSHandshakeFailover(handshakeErr) {
+				return handshakeErr
+			}
+			return s.mapOpenAIWSPassthroughDialError(handshakeErr, statusCode, handshakeHeaders)
+		}
 		s.handleOpenAIWSDialTransientFailure(ctx, account, capturedSessionModel, dialErr)
 		if statusCode == http.StatusTooManyRequests {
 			s.persistOpenAIWSRateLimitSignal(ctx, account, handshakeHeaders, nil, "rate_limit_exceeded", "rate_limit_error", strings.TrimSpace(err.Error()), capturedSessionModel)
@@ -1171,6 +1178,12 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	}
 	upstreamFirstMessageSent := false
 	firstWriteCtx, cancelFirstWrite := context.WithTimeout(ctx, s.openAIWSWriteTimeout())
+	if hooks != nil && hooks.RequestSending != nil {
+		if err := hooks.RequestSending(); err != nil {
+			cancelFirstWrite()
+			return err
+		}
+	}
 	firstWriteErr := relayUpstreamFrameConn.WriteFrame(firstWriteCtx, coderws.MessageText, firstClientMessage)
 	cancelFirstWrite()
 	if firstWriteErr != nil {
@@ -1278,6 +1291,13 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					turnResult.Usage.OutputTokens,
 					turnResult.Usage.CacheReadInputTokens,
 				)
+				if turn.RequestID != "" && (turn.TerminalEventType == "response.completed" || turn.TerminalEventType == "response.done") {
+					if store := s.getOpenAIWSStateStore(); store != nil {
+						groupID := getOpenAIGroupIDFromContext(c)
+						err := store.BindResponseAccount(context.WithoutCancel(ctx), groupID, turn.RequestID, account.ID, s.openAIWSResponseStickyTTL())
+						logOpenAIWSBindResponseAccountWarn(groupID, account.ID, turn.RequestID, err)
+					}
+				}
 				if hooks != nil && hooks.AfterTurn != nil {
 					hooks.AfterTurn(turnNo, turnResult, nil)
 				}

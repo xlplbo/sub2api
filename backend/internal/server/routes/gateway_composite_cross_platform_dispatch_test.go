@@ -329,6 +329,10 @@ type compositeDispatchConcurrencyCache struct {
 	service.ConcurrencyCache
 }
 
+func (m *compositeDispatchConcurrencyCache) GetAccountContinuationWaitingCount(context.Context, int64) (int, error) {
+	return 0, nil
+}
+
 func (m *compositeDispatchConcurrencyCache) AcquireUserSlot(context.Context, int64, int, string) (bool, error) {
 	return true, nil
 }

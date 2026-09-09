@@ -40,6 +40,10 @@ type countingConcurrencyCache struct {
 	releaseAccountCalls atomic.Int64
 }
 
+func (m *countingConcurrencyCache) GetAccountContinuationWaitingCount(context.Context, int64) (int, error) {
+	return 0, nil
+}
+
 func (m *countingConcurrencyCache) AcquireUserSlot(context.Context, int64, int, string) (bool, error) {
 	return true, nil
 }

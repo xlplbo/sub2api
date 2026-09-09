@@ -11,6 +11,12 @@ import (
 	"testing"
 )
 
+type openAITransportTimeoutErr struct{}
+
+func (openAITransportTimeoutErr) Error() string   { return "i/o timeout" }
+func (openAITransportTimeoutErr) Timeout() bool   { return true }
+func (openAITransportTimeoutErr) Temporary() bool { return true }
+
 // TestClassifyUpstreamTransportError covers proxy authentication and network
 // reachability failures in both typed errors and transport error messages.
 func TestClassifyUpstreamTransportError(t *testing.T) {
