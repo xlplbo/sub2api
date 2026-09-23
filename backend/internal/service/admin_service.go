@@ -296,6 +296,8 @@ type CreateGroupInput struct {
 	ForceOpenAIFast             bool
 	ForceOpenAIUltrafast        bool
 	FreeOpenAIFast              bool
+	CodexCLIOnly                bool
+	CodexCLIOnlyAllowAppServer  bool
 	DefaultMappedModel          string
 	RequireOAuthOnly            bool
 	RequirePrivacySet           bool
@@ -380,6 +382,8 @@ type UpdateGroupInput struct {
 	ForceOpenAIFast             *bool
 	ForceOpenAIUltrafast        *bool
 	FreeOpenAIFast              *bool
+	CodexCLIOnly                *bool
+	CodexCLIOnlyAllowAppServer  *bool
 	DefaultMappedModel          *string
 	RequireOAuthOnly            *bool
 	RequirePrivacySet           *bool
