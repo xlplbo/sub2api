@@ -32,7 +32,7 @@ func TestOpenAIWSHTTPBridgeTransportFailure_LegacyPolicyAllTurns(t *testing.T) {
 					before := time.Now()
 					_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
 						context.Background(), c, account, "test-token", payload, len(payload),
-						"gpt-5", "", "", "", "", turn,
+						"gpt-5", "", "", "", "", turn, nil,
 						func([]byte) error { writes++; return nil },
 					)
 					after := time.Now()
@@ -121,7 +121,7 @@ func TestOpenAIWSHTTPBridgeTransportFailure_EndedSessionDoesNotFailoverOrCooldow
 						payload := []byte(`{"type":"response.create","model":"gpt-5","input":"hi"}`)
 						writes := 0
 						_, err := svc.proxyOpenAIWSHTTPBridgeTurn(
-							ctx, c, account, "test-token", payload, len(payload), "gpt-5", "", "", "", "", turn,
+							ctx, c, account, "test-token", payload, len(payload), "gpt-5", "", "", "", "", turn, nil,
 							func([]byte) error { writes++; return nil },
 						)
 						var failover *UpstreamFailoverError

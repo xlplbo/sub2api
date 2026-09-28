@@ -647,15 +647,42 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		var bridgeReplayInput []json.RawMessage
 		bridgeReplayInputExists := false
 		bridgeLastResponseID := ""
+		bridgeLastPrewarm := false
 		var bridgeAccountFailoverInput []json.RawMessage
 		bridgeAccountFailoverInputExists := false
+		// readNextBridgePayload 读取下一条客户端请求；客户端正常断开时 closed=true。
+		readNextBridgePayload := func(nextTurn int) (payload openAIWSClientPayload, closed bool, err error) {
+			nextClientMessage, readErr := readClientMessage()
+			if readErr != nil {
+				if isOpenAIWSSessionPreempted(ctx) {
+					return payload, false, errOpenAIWSSessionPreempted
+				}
+				if isOpenAIWSClientDisconnectError(readErr) {
+					closeStatus, closeReason := summarizeOpenAIWSReadCloseError(readErr)
+					logOpenAIWSModeInfo(
+						"ingress_ws_http_bridge_client_closed account_id=%d close_status=%s close_reason=%s",
+						account.ID,
+						closeStatus,
+						truncateOpenAIWSLogValue(closeReason, openAIWSHeaderValueMaxLen),
+					)
+					return payload, true, nil
+				}
+				return payload, false, fmt.Errorf("read client websocket request: %w", readErr)
+			}
+			payload, err = parseClientPayload(nextTurn, nextClientMessage)
+			return payload, false, err
+		}
+		// upstreamTurn 只计实际发往上游的轮次：本地应答的预热不算，
+		// 预热后的首个真实请求仍按首轮处理（首轮换号、首输出前暂存）。
+		upstreamTurn := 0
 		for turn := 1; ; turn++ {
+			prewarm := isOpenAIWSHTTPBridgePrewarmPayload(currentBridgePayload.payloadRaw)
 			if turn > 1 && hooks != nil && hooks.BeforeRequest != nil {
 				if err := hooks.BeforeRequest(turn, currentBridgePayload.rawForHash, currentBridgePayload.originalModel); err != nil {
 					return err
 				}
 			}
-			if hooks != nil && hooks.BeforeTurn != nil {
+			if !prewarm && hooks != nil && hooks.BeforeTurn != nil {
 				if err := hooks.BeforeTurn(turn); err != nil {
 					return err
 				}
@@ -729,7 +756,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			// replay chain, the platform handles continuations natively on HTTP bridge,
 			// or turn 1 sticky-routed to the API-key account bound to that response ID.
 			if parent := currentBridgePayload.previousResponseID; parent != "" {
-				resolvedInConnection := parent == bridgeLastResponseID && bridgeReplayInputExists && len(bridgeReplayInput) > 0
+				resolvedInConnection := parent == bridgeLastResponseID && (bridgeLastPrewarm || (bridgeReplayInputExists && len(bridgeReplayInput) > 0))
 				resolvedBoundAPIKey := turn == 1 &&
 					account != nil &&
 					account.IsOpenAIApiKey() &&
@@ -796,6 +823,50 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				}
 				turnAccountFailoverInput, turnAccountFailoverInputExists = turnItems, turnItemsExists
 			}
+			if prewarm {
+				if !cacheTurn {
+					return NewResponsesWSBridgeHistoryCloseError()
+				}
+				bridgeReplayInput, bridgeReplayInputExists = turnReplayInput, turnReplayInputExists
+				bridgeAccountFailoverInput, bridgeAccountFailoverInputExists = turnAccountFailoverInput, turnAccountFailoverInputExists
+				historyLost = false
+				if contextWindowBoundary.WindowID != "" {
+					lastBridgeWindowID = contextWindowBoundary.WindowID
+				}
+				prewarmResponseID, prewarmEvents, buildErr := buildOpenAIWSHTTPBridgePrewarmEvents(
+					currentBridgePayload.originalModel,
+				)
+				if buildErr != nil {
+					return fmt.Errorf("build websocket http bridge prewarm response: %w", buildErr)
+				}
+				bridgeLastResponseID = prewarmResponseID
+				bridgeLastPrewarm = true
+				for _, event := range prewarmEvents {
+					if writeErr := writeClientMessage(event); writeErr != nil {
+						return fmt.Errorf("write websocket http bridge prewarm response: %w", writeErr)
+					}
+				}
+				logOpenAIWSModeInfo(
+					"ingress_ws_http_bridge_prewarm_local account_id=%d turn=%d response_id=%s input_items=%d previous_response_id_present=%v",
+					account.ID,
+					turn,
+					prewarmResponseID,
+					len(turnItems),
+					needsBridgeReplay,
+				)
+				// 握手时占的并发槽要在这里释放（result 为 nil 时 AfterTurn 只放槽、不记用量），
+				// 否则预热后迟迟不发请求的空闲连接会一直占着账号槽。
+				if hooks != nil && hooks.AfterTurn != nil {
+					hooks.AfterTurn(turn, nil, nil)
+				}
+				nextPayload, closed, nextErr := readNextBridgePayload(turn + 1)
+				if nextErr != nil || closed {
+					return nextErr
+				}
+				currentBridgePayload = nextPayload
+				continue
+			}
+			bridgeLastPrewarm = false
 			if needsBridgeReplay && turnReplayInputExists {
 				updatedPayload, setInputErr := setOpenAIWSPayloadInputSequence(
 					currentBridgePayload.payloadRaw,
@@ -839,6 +910,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				reserve:  history.reserve,
 				disabled: !cacheTurn,
 			}
+			upstreamTurn++
 			result, bridgeErr := s.proxyOpenAIWSHTTPBridgeTurn(
 				ctx,
 				c,
@@ -851,7 +923,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				currentBridgePayload.imageSizeTier,
 				currentBridgePayload.imageInputSize,
 				grokCacheIdentity,
-				turn,
+				upstreamTurn,
 				collector,
 				writeClientMessage,
 			)
@@ -867,6 +939,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 			if bridgeErr != nil {
 				var failoverErr *UpstreamFailoverError
+				// 首帧是本地应答的预热时，预热后的首个真实请求（upstreamTurn==1）
+				// 也走这里：只能按当前轮重放，不能重放预热首帧。
 				if turn > 1 && errors.As(bridgeErr, &failoverErr) && failoverErr != nil {
 					retryPayload, retrySafe, retryPayloadErr := buildOpenAIWSCurrentTurnRetryPayload(
 						currentBridgePayload.accountIdentitySourceRaw,
@@ -937,26 +1011,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				ttl := s.openAIWSResponseStickyTTL()
 				logOpenAIWSBindResponseAccountWarn(groupID, account.ID, responseID, stateStore.BindResponseAccount(ctx, groupID, responseID, account.ID, ttl))
 			}
-			nextClientMessage, readErr := readClientMessage()
-			if readErr != nil {
-				if isOpenAIWSSessionPreempted(ctx) {
-					return errOpenAIWSSessionPreempted
-				}
-				if isOpenAIWSClientDisconnectError(readErr) {
-					closeStatus, closeReason := summarizeOpenAIWSReadCloseError(readErr)
-					logOpenAIWSModeInfo(
-						"ingress_ws_http_bridge_client_closed account_id=%d close_status=%s close_reason=%s",
-						account.ID,
-						closeStatus,
-						truncateOpenAIWSLogValue(closeReason, openAIWSHeaderValueMaxLen),
-					)
-					return nil
-				}
-				return fmt.Errorf("read client websocket request: %w", readErr)
-			}
-			nextPayload, parseErr := parseClientPayload(turn+1, nextClientMessage)
-			if parseErr != nil {
-				return parseErr
+			nextPayload, closed, nextErr := readNextBridgePayload(turn + 1)
+			if nextErr != nil || closed {
+				return nextErr
 			}
 			currentBridgePayload = nextPayload
 		}
