@@ -1961,6 +1961,7 @@ func newOpenAIWSHandlerTestServer(t *testing.T, h *OpenAIGatewayHandler, subject
 type openAIResponsesWSUsageLogCase struct {
 	simpleModeRejectAtRead int64
 	compositeResolver      *service.CompositeRouteResolver
+	bindings               service.GatewayCache
 	accountPlatform        string
 	closeReason            string
 	closeStatus            coderws.StatusCode
@@ -3137,7 +3138,7 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		nil,
 		nil,
 		nil,
-		nil,
+		tc.bindings,
 		cfg,
 		nil,
 		nil,

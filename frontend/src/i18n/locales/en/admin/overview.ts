@@ -1184,6 +1184,9 @@ export default {
         keepHiddenAutoModesHint: 'Keep automatic modes such as codex-auto-review that upstream already hides from the model picker instead of removing them. Codex then reviews approvals with its dedicated reviewer model, and an otherwise unchanged upstream manifest keeps its ETag. Off by default.'
       },
       compositeRoutes: {
+        requestCondition: 'Trigger condition',
+        conditions: { any: 'All requests', has_image: 'Contains images' },
+        conditionHint: 'Within the same model and endpoint scope, image requests prefer image rules. Select a target that supports images. History and structured tool results are included.',
         action: 'Routes',
         title: 'Composite Routes',
         titleWithGroup: 'Composite Routes: {name}',

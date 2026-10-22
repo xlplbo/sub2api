@@ -1181,6 +1181,9 @@ export default {
         keepHiddenAutoModesHint: '保留 codex-auto-review 等上游已在模型选择器中隐藏的自动模式，不再移除。Codex 将使用专用审查模型完成自动审批；上游清单没有其他改动时可沿用上游 ETag。默认关闭。'
       },
       compositeRoutes: {
+        requestCondition: '触发条件',
+        conditions: { any: '所有请求', has_image: '包含图片' },
+        conditionHint: '模型和端点匹配范围相同时，带图请求优先使用图片规则。请选择支持看图的目标模型；历史消息和工具结果中的图片也会触发。',
         action: '路由',
         title: 'Composite 路由',
         titleWithGroup: 'Composite 路由：{name}',
